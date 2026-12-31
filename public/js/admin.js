@@ -1146,3 +1146,111 @@ $("importBtn").addEventListener("click", async () => {
   await loadTop10();
 
 })();
+
+(function instalarMigracao() {
+  const root = document.getElementById("dashboardView");
+  if (!root || document.getElementById("migracaoBancoAntigo")) return;
+
+  const box = document.createElement("section");
+  box.id = "migracaoBancoAntigo";
+  box.style.cssText = "margin:20px 0;padding:18px;background:#171717;border:1px solid #e50914;border-radius:12px;color:white";
+
+  box.innerHTML = `
+    <h2>Migração do banco antigo</h2>
+    <p>Copiar filmes e séries diretamente do Supabase antigo.</p>
+    <button id="migrarBancoBtn">IMPORTAR DO BANCO ANTIGO</button>
+    <p id="migrarBancoStatus"></p>
+  `;
+
+  root.prepend(box);
+
+  document.getElementById("migrarBancoBtn").onclick = async function() {
+    const antigo = window.tiaflixSupabaseAntigo;
+    const novo = window.tiaflixSupabase;
+    const status = document.getElementById("migrarBancoStatus");
+    const btn = this;
+
+    if (!antigo || !novo) {
+      status.textContent = "Uma das conexões não está disponível.";
+      return;
+    }
+
+    if (!confirm("Copiar o catálogo antigo para o novo banco?")) return;
+
+    btn.disabled = true;
+
+    try {
+      let registros = [];
+      let inicio = 0;
+      const limite = 500;
+
+      status.textContent = "Lendo banco antigo...";
+
+      while (true) {
+        const { data, error } = await antigo
+          .from("media_catalog")
+          .select("*")
+          .range(inicio, inicio + limite - 1);
+
+        if (error) throw error;
+
+        registros.push(...(data || []));
+
+        if (!data || data.length < limite) break;
+        inicio += limite;
+      }
+
+      if (!registros.length) {
+        throw new Error("Nenhum registro encontrado no banco antigo.");
+      }
+
+      let copiados = 0;
+
+      for (let i = 0; i < registros.length; i += 50) {
+        const lote = registros.slice(i, i + 50);
+
+        const dados = lote.map((r, index) => ({
+          type: r.type,
+          external_key: r.external_key || (
+            r.type + "-" + (r.id || index)
+          ),
+          title: r.title || "Sem título",
+          description: r.description || "",
+          year: r.year == null ? "" : String(r.year),
+          category: r.category || "",
+          poster: r.poster || "",
+          backdrop: r.backdrop || "",
+          video_url: r.video_url || "",
+          duration: r.duration || "",
+          featured: !!r.featured,
+          data: r.data || {}
+        }));
+
+        const { error } = await novo
+          .from("media_catalog")
+          .upsert(dados, {
+            onConflict: "type,external_key"
+          });
+
+        if (error) throw error;
+
+        copiados += lote.length;
+
+        status.textContent =
+          "Copiados " + copiados + " de " + registros.length;
+      }
+
+      status.textContent =
+        "Migração concluída: " + copiados + " registros.";
+
+      await loadCatalog();
+      await loadTop10();
+
+    } catch (error) {
+      status.textContent = "Erro: " + error.message;
+      console.error(error);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+})();
